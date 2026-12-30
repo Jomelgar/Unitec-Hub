@@ -17,14 +17,14 @@ Cliente personal para estudiantes de UNITEC y CEUTEC, hecho en Rust con Tauri 2.
 
 ## GitHub y releases automáticas
 
-Repositorio: <https://github.com/Jomelgar/Unitec-Hub>
+Repositorio: <https://github.com/Jomelgar/Unitec-Hub> · Releases: <https://github.com/Jomelgar/Unitec-Hub/releases>
 
 - **CI** (`.github/workflows/ci.yml`): en cada push a `main`/`master`, pull request o ejecución manual revisa la sintaxis de `ui/app.js`, el formato Rust, ejecuta las pruebas unitarias y compila con `cargo`.
 - **Release** (`.github/workflows/release.yml`): se dispara cuando CI termina bien en `main`/`master`, al empujar un tag `vX.Y.Z` o manualmente. Prepara versión/tag, compila y empaqueta en paralelo y publica los archivos en **GitHub Releases**:
   - Linux: `.deb`, `.rpm` y `.AppImage` (x64).
   - Windows: instalador NSIS `.exe` y `.msi` (x64).
   - macOS: `.dmg` universal (Apple Silicon + Intel) y `.zip` de la `.app`; firma ad-hoc, sin notarización.
-  - Android: APK **debug** arm64 firmado con la clave debug (instalable; para una APK release firmada hay que configurar un keystore en el workflow).
+  - Android: APK **debug** arm64 firmado con la clave debug (instalable; se compila sin símbolos de depuración para reducir el tamaño). Para una APK release firmada hay que configurar un keystore en el workflow.
 - En pushes a `main` se crea un tag de compilación `v<version>-build.<numero>`; para una versión estable se empuja un tag `vX.Y.Z` que debe coincidir con `version` en `src-tauri/tauri.conf.json` y `src-tauri/Cargo.toml`.
 - Los builds de escritorio no llevan firma de código de Windows/macOS ni notarización; el APK de Android es de depuración.
 
