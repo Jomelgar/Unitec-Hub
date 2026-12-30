@@ -831,7 +831,6 @@ pub async fn canvas_login_with_credentials(
             let _ = window.eval(
                 "try { sessionStorage.removeItem('unitec_hub_canvas_login_sent'); } catch (e) {}",
             );
-            let _ = window.unminimize();
             let _ = window.show();
             let _ = window.set_focus();
             window

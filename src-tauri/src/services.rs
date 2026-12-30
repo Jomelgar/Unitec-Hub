@@ -65,7 +65,6 @@ pub struct OpenedWindow {
 
 fn create_or_focus(app: &AppHandle, label: &str, title: &str, url: &str) -> Result<bool, CmdError> {
     if let Some(window) = app.get_webview_window(label) {
-        let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
         return Ok(true);
@@ -127,7 +126,6 @@ pub fn open_canvas_url(app: AppHandle, url: String) -> Result<OpenedWindow, CmdE
         window
             .navigate(parsed.clone())
             .map_err(|e| CmdError::new("window_error", format!("No se pudo navegar: {e}")))?;
-        let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
         return Ok(OpenedWindow {

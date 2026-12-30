@@ -643,7 +643,6 @@ fn create_or_update_window(
         window.navigate(target).map_err(|error| {
             CmdError::new("window_error", format!("No se pudo navegar: {error}"))
         })?;
-        let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
         return Ok(true);

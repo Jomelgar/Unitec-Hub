@@ -817,7 +817,6 @@ fn create_or_update_window(
                 .navigate(target)
                 .map_err(|e| CmdError::new("window_error", format!("No se pudo navegar: {e}")))?;
         }
-        let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
         return Ok(true);
@@ -955,7 +954,6 @@ pub async fn portal_login_with_credentials(
         Some(window) => {
             let _ = window
                 .eval("try { sessionStorage.removeItem('unitec_hub_login_sent'); } catch (e) {}");
-            let _ = window.unminimize();
             let _ = window.show();
             let _ = window.set_focus();
             window
@@ -1198,7 +1196,6 @@ pub async fn portal_open_profile(app: AppHandle) -> Result<OpenedWindow, CmdErro
         let _ = window.eval(
             "try { sessionStorage.removeItem('unitec_hub_profile_sent'); } catch (e) {}\nlocation.href = 'https://portal.unitec.edu/panelPrincipal.aspx?accion=validarLocal';",
         );
-        let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
         return Ok(OpenedWindow {
