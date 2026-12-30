@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  validar:
+    name: Validar Rust + interfaz
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Dependencias del sistema (Tauri)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
+            libjavascriptcoregtk-4.1-dev librsvg2-dev libxdo-dev \
+            libdbus-1-dev libssl-dev pkg-config build-essential patchelf
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+
+      - name: Revisar sintaxis de la interfaz
+        run: node --check ui/app.js
+
+      - name: Revisar formato Rust
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
+
+      - name: Pruebas unitarias
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib
+
+      - name: Compilar
+        run: cargo build --manifest-path src-tauri/Cargo.toml

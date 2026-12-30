@@ -1,0 +1,337 @@
+name: Release
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  prepare:
+    name: Preparar versión y tag
+    if: >-
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       (github.event.workflow_run.head_branch == 'main' || github.event.workflow_run.head_branch == 'master')) ||
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      ref: ${{ steps.meta.outputs.ref }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.ref }}
+
+      - name: Resolver versión y tag
+        id: meta
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          config_version="$(python3 -c 'import json; print(json.load(open("src-tauri/tauri.conf.json"))["version"])')"
+          if [[ "$EVENT_NAME" == "push" && "$REF_TYPE" == "tag" ]]; then
+            tag="${REF_NAME}"
+            version="${REF_NAME#v}"
+            ref="$REF"
+          else
+            version="$config_version"
+            tag="v${version}-build.${RUN_NUMBER}"
+            ref="${HEAD_SHA:-$REF}"
+          fi
+          if [[ "$version" != "$config_version" ]]; then
+            echo "::error::El tag v${version} no coincide con la versión ${config_version} de src-tauri/tauri.conf.json"
+            exit 1
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "ref=${ref}" >> "$GITHUB_OUTPUT"
+          echo "Versión: ${version}"
+          echo "Tag: ${tag}"
+
+  linux:
+    name: Linux (deb, rpm, AppImage)
+    needs: prepare
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+
+      - name: Dependencias del sistema
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
+            libjavascriptcoregtk-4.1-dev librsvg2-dev libxdo-dev \
+            libdbus-1-dev libssl-dev pkg-config build-essential curl wget file \
+            patchelf rpm libfuse2 squashfs-tools
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+
+      - name: Instalar Tauri CLI
+        run: npm install -g @tauri-apps/cli@^2
+
+      - name: Compilar y empaquetar
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: tauri build --ci
+
+      - name: Recolectar artefactos
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          find src-tauri/target/release/bundle -type f \
+            \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) -print0 |
+          while IFS= read -r -d '' file; do
+            base="$(basename "$file")"
+            cp "$file" "dist/${base// /-}"
+          done
+          ls -lh dist
+          test -n "$(find dist -maxdepth 1 -type f -name '*.deb' | head -n1)"
+          test -n "$(find dist -maxdepth 1 -type f -name '*.AppImage' | head -n1)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unitec-hub-linux
+          path: dist/*
+          if-no-files-found: error
+
+  windows:
+    name: Windows (NSIS, MSI)
+    needs: prepare
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+
+      - name: Instalar Tauri CLI
+        run: npm install -g @tauri-apps/cli@^2
+
+      - name: Compilar y empaquetar
+        run: tauri build --ci
+
+      - name: Recolectar instaladores
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $bundles = "src-tauri\target\release\bundle"
+          if (Test-Path "$bundles\nsis") {
+            Get-ChildItem "$bundles\nsis" -Recurse -File -Filter *.exe | ForEach-Object {
+              $name = $_.Name -replace ' ', '-'
+              Copy-Item $_.FullName (Join-Path "dist" $name)
+            }
+          }
+          if (Test-Path "$bundles\msi") {
+            Get-ChildItem "$bundles\msi" -Recurse -File -Filter *.msi | ForEach-Object {
+              $name = $_.Name -replace ' ', '-'
+              Copy-Item $_.FullName (Join-Path "dist" $name)
+            }
+          }
+          Get-ChildItem dist | Format-Table Name, Length
+          if (-not (Get-ChildItem dist -File)) { throw "No se generaron instaladores para Windows" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unitec-hub-windows
+          path: dist/*
+          if-no-files-found: error
+
+  macos:
+    name: macOS universal (DMG)
+    needs: prepare
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+
+      - name: Instalar Tauri CLI
+        run: npm install -g @tauri-apps/cli@^2
+
+      - name: Compilar y empaquetar (universal)
+        env:
+          APPLE_SIGNING_IDENTITY: "-"
+        run: tauri build --ci --target universal-apple-darwin
+
+      - name: Recolectar DMG y app
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          bundle_dir="src-tauri/target/universal-apple-darwin/release/bundle"
+          find "$bundle_dir" -type f -name '*.dmg' -print0 |
+          while IFS= read -r -d '' file; do
+            base="$(basename "$file")"
+            cp "$file" "dist/${base// /-}"
+          done
+          app="$(find "$bundle_dir/macos" -maxdepth 1 -type d -name '*.app' | head -n1 || true)"
+          if [ -n "$app" ]; then
+            zip_name="$(basename "$app" | tr ' ' '-').zip"
+            (cd "$(dirname "$app")" && ditto -c -k --keepParent "$(basename "$app")" "$GITHUB_WORKSPACE/dist/$zip_name")
+          fi
+          ls -lh dist
+          test -n "$(find dist -maxdepth 1 -type f -name '*.dmg' | head -n1)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unitec-hub-macos
+          path: dist/*
+          if-no-files-found: error
+
+  android:
+    name: Android (APK debug arm64)
+    needs: prepare
+    runs-on: ubuntu-22.04
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+
+      - name: Dependencias del sistema
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libssl-dev
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Configurar Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools"
+
+      - name: Instalar plataforma, build-tools y NDK
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "platforms;android-35" "platforms;android-36" \
+            "build-tools;35.0.0" "build-tools;36.0.0" \
+            "ndk;27.2.12479018"
+          echo "NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: android-aarch64
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+
+      - name: Instalar Tauri CLI
+        run: npm install -g @tauri-apps/cli@^2
+
+      - name: Inicializar proyecto Android
+        run: tauri android init --ci --skip-targets-install
+
+      - name: Configurar SDK para Gradle
+        run: echo "sdk.dir=$ANDROID_SDK_ROOT" > src-tauri/gen/android/local.properties
+
+      - name: Compilar APK (debug arm64)
+        run: tauri android build --ci --debug --apk --target aarch64
+
+      - name: Recolectar APK
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          apk="$(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' | head -n1)"
+          test -n "$apk"
+          cp "$apk" "dist/unitec-hub-${VERSION}-android-arm64-debug.apk"
+          ls -lh dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unitec-hub-android
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    name: Publicar GitHub Release
+    needs: [prepare, linux, windows, macos, android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Crear o actualizar release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(artifacts/*)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "No hay artefactos para publicar" >&2
+            exit 1
+          fi
+          ls -lh artifacts
+          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            gh release upload "${RELEASE_TAG}" "${files[@]}" --clobber
+          else
+            gh release create "${RELEASE_TAG}" "${files[@]}" \
+              --title "UNITEC Hub ${RELEASE_TAG}" \
+              --generate-notes
+          fi

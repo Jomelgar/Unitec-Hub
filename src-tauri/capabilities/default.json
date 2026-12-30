@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Permisos de la interfaz local de UNITEC Hub. Las ventanas de servicios externos no reciben acceso al IPC.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}
